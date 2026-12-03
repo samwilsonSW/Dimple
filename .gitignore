@@ -114,3 +114,10 @@ DerivedData/
 
 # ─── OS ───
 Thumbs.db
+
+# ─── iOS release builds (scripts/testflight.sh) ───
+frontend/build/
+*.p8
+
+# ─── Prompt / conversation logs (never committed) ───
+prompts/
