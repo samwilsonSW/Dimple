@@ -15,10 +15,15 @@ title_client = openai.OpenAI(
     api_key=_title_api_key,
     base_url=os.environ.get("OPENCODE_BASE_URL", "https://opencode.ai/zen/go/v1"),
     timeout=30.0,
+    # OpenCode Go 400s (MissingSessionID) without a session header; see llm.py.
+    default_headers={
+        "x-opencode-session": "dimple-backend-titles",
+        "User-Agent": "dimple-backend/1.0",
+    },
 )
 
 # Use a fast/cheap model for title generation
-TITLE_MODEL = os.environ.get("OPENCODE_TITLE_MODEL", "glm-5.2")
+TITLE_MODEL = os.environ.get("OPENCODE_TITLE_MODEL", "glm-5.3-flash")
 
 TITLE_SYSTEM_PROMPT = """You are a title generator for golf coaching conversations.
 Given a user's first message to an AI golf coach, create a very short, descriptive title.
