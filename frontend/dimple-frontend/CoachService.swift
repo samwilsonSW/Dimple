@@ -179,12 +179,17 @@ final class CoachService {
                         }
                     }
 
+                    // `bytes.lines` drops blank lines, so the blank line that ends
+                    // an SSE event never arrives here. Dispatch the pending event
+                    // when the next `event:` line starts instead (and once at the
+                    // end) — otherwise every event piles up and fails as one blob.
                     for try await line in bytes.lines {
                         if line.isEmpty {
                             try dispatch()
                         } else if line.hasPrefix(":") {
                             continue // keepalive
                         } else if line.hasPrefix("event:") {
+                            try dispatch()
                             eventName = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
                         } else if line.hasPrefix("data:") {
                             var value = String(line.dropFirst(5))
