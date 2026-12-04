@@ -88,9 +88,9 @@ llm_client = openai.OpenAI(
         "User-Agent": "dimple-backend/1.0",
     },
 )
-# Model for coach responses — Kimi K2.6 via OpenCode Go
+# Model for coach responses — Grok 4.7 via OpenCode Go (Kimi K2.6 was retired from Go)
 # (deepseek-v4-flash is better/cheaper but requires China region opt-in)
-LLM_MODEL = os.environ.get("OPENCODE_MODEL", "kimi-k2.6")
+LLM_MODEL = os.environ.get("OPENCODE_MODEL", "grok-4.7")
 
 # ORIGINAL generator (No coach response)
 # def generate_coach_response(system_prompt: str, user_prompt: str) -> str:
