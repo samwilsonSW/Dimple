@@ -202,7 +202,9 @@ clock — a slow answer can no longer 524.
 | `done` | `{answer}` | Full prose, already persisted |
 | `error` | `{detail}` | Terminal. Anything already streamed is still saved. |
 
-Lines starting with `:` are keepalives; ignore them. A `drill` arrives partially
+Lines starting with `:` are keepalives; ignore them. The server sends one after
+every 15s of silence for the whole request — including while the model is
+thinking before its first token, which on reasoning models can exceed a minute. A `drill` arrives partially
 built — a card should paint its header and fill in steps as they stream.
 
 Errors after the first byte arrive as an `error` event, not an HTTP status: the
