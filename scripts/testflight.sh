@@ -10,6 +10,9 @@
 # Usage: scripts/testflight.sh [build-number]   (default: UTC timestamp)
 set -euo pipefail
 
+# Use full Xcode even if xcode-select still points at the Command Line Tools.
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FRONTEND="$ROOT/frontend"
 ENV_FILE="$HOME/.appstoreconnect/dimple.env"
