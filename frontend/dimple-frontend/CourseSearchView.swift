@@ -214,18 +214,29 @@ struct CourseSearchView: View {
                     manualEntryLink(prominent: true)
                         .padding(.bottom, 40)
                 }
-            } else {
-                VStack(spacing: 24) {
-                    stateMessage(
-                        icon: "flag.fill",
-                        tint: Color.forestGreen.opacity(0.4),
-                        title: "Find your course",
-                        subtitle: "Search by course name to start a new round."
-                    )
-                    .frame(maxHeight: nearby.isEmpty ? .infinity : nil)
-                    if !nearby.isEmpty { nearbySection }
+            } else if !nearby.isEmpty {
+                // Nearby courses are the useful thing here — lead with them and
+                // keep the hint to a line instead of the full empty state.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        nearbySection
+                        Text("Or search any course by name above.")
+                            .font(.footnote)
+                            .foregroundStyle(Color(.secondaryLabel))
+                            .padding(.horizontal)
+                        manualEntryLink(prominent: false)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .padding(.top, 4)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .scrollDismissesKeyboard(.immediately)
+            } else {
+                stateMessage(
+                    icon: "flag.fill",
+                    tint: Color.forestGreen.opacity(0.4),
+                    title: "Find your course",
+                    subtitle: "Search by course name to start a new round."
+                )
             }
         } else {
             resultsList
