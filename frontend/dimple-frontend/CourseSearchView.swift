@@ -61,6 +61,7 @@ class CourseSearchViewModel {
 
 struct CourseSearchView: View {
     @State private var vm = CourseSearchViewModel()
+    @State private var nearby: [NearbyCourse] = []
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -80,6 +81,7 @@ struct CourseSearchView: View {
             LocationProvider.shared.start()
             searchFocused = true
         }
+        .task { await loadNearby() }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -127,6 +129,60 @@ struct CourseSearchView: View {
         .animation(.easeInOut(duration: 0.15), value: searchFocused)
     }
 
+    // MARK: Nearby
+
+    private var nearbySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("NEARBY")
+                .font(.caption).fontWeight(.semibold)
+                .foregroundStyle(Color(.secondaryLabel))
+            ForEach(nearby) { course in
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    searchFocused = false
+                    vm.query = course.searchName
+                    vm.queryChanged()
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "mappin.circle.fill")
+                            .font(.title3).foregroundStyle(Color.forestGreen)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(course.name)
+                                .font(.subheadline).fontWeight(.semibold)
+                                .foregroundStyle(Color(.label)).multilineTextAlignment(.leading)
+                            Text([course.city, distanceText(course.miles)]
+                                .compactMap { $0 }.joined(separator: " • "))
+                                .font(.caption).foregroundStyle(Color(.secondaryLabel))
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "magnifyingglass")
+                            .font(.caption).foregroundStyle(Color(.tertiaryLabel))
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(.secondarySystemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal)
+        .transition(.opacity)
+    }
+
+    /// Waits up to ~5s for a location fix, then asks Apple Maps for the
+    /// closest courses. No permission or no fix: the section never appears.
+    private func loadNearby() async {
+        for _ in 0..<20 {
+            if let location = LocationProvider.shared.location {
+                let found = await NearbyCourseFinder.nearest(to: location)
+                withAnimation(.easeInOut(duration: 0.2)) { nearby = found }
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
     // MARK: Content States
 
     @ViewBuilder
@@ -159,12 +215,17 @@ struct CourseSearchView: View {
                         .padding(.bottom, 40)
                 }
             } else {
-                stateMessage(
-                    icon: "flag.fill",
-                    tint: Color.forestGreen.opacity(0.4),
-                    title: "Find your course",
-                    subtitle: "Search by course name to start a new round."
-                )
+                VStack(spacing: 24) {
+                    stateMessage(
+                        icon: "flag.fill",
+                        tint: Color.forestGreen.opacity(0.4),
+                        title: "Find your course",
+                        subtitle: "Search by course name to start a new round."
+                    )
+                    .frame(maxHeight: nearby.isEmpty ? .infinity : nil)
+                    if !nearby.isEmpty { nearbySection }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         } else {
             resultsList

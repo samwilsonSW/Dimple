@@ -40,6 +40,8 @@ class CourseService {
 
     // MARK: - Private
 
+    private nonisolated struct APIErrorBody: Decodable { let detail: String }
+
     private func get<T: Decodable>(url: URL) async throws -> T {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
@@ -53,8 +55,10 @@ class CourseService {
         let (data, response) = try await URLSession.shared.data(for: request)
 
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            let body = String(data: data, encoding: .utf8) ?? "unknown error"
-            throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: body])
+            // FastAPI errors are {"detail": "..."}; show the sentence, not the JSON.
+            let message = (try? JSONDecoder().decode(APIErrorBody.self, from: data))?.detail
+                ?? String(data: data, encoding: .utf8) ?? "unknown error"
+            throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: message])
         }
 
         return try JSONDecoder().decode(T.self, from: data)
