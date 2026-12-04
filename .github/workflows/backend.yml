@@ -51,9 +51,10 @@ jobs:
         # the fix, which is what a contributor actually needs to see.
         run: uv run python scripts/export_openapi.py --check
 
-      - name: Handicap tests
-        # WHS arithmetic in app/core/handicap.py. Offline, fabricated rounds.
-        run: uv run pytest tests/test_handicap.py -q
+      - name: Handicap + profile tests
+        # WHS arithmetic (app/core/handicap.py) and profile analytics
+        # (app/core/profile_stats.py). Offline, fabricated rounds.
+        run: uv run pytest tests/test_handicap.py tests/test_profile_stats.py -q
 
       - name: Strokes-gained gates
         # Conservation, totality, and self-play zero-mean on the live SG path.

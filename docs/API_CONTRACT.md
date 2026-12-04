@@ -6,7 +6,7 @@
 
 ## Version
 
-`1.3.0` — matches `backend/app/main.py`
+`1.4.0` — matches `backend/app/main.py`
 
 ---
 
@@ -296,6 +296,67 @@ World Handicap System, server-owned:
 - `estimated: true` marks a differential whose tees were assumed rather than
   known (back-filled rounds — see `scripts/backfill_handicap.py`).
 
+### Profile
+
+```
+GET /api/v1/profile?user_id={uuid}
+```
+
+One call for the Profile screen. Every number is computed server-side from
+the player's stored rounds so the coach can reuse the same figures.
+
+```json
+{
+  "user_id": "550e8400-e29b-41d4-a716-446655440000",
+  "settings": {
+    "home_course_id": "7b12ekdz", "home_course_name": "Shadow Hills Golf Course",
+    "home_tee_name": "White", "home_tee_rating": 71.4, "home_tee_slope": 120, "home_course_par": 72
+  },
+  "handicap": {
+    "index": 27.3, "source": "computed", "low_index": 26.0,
+    "history": [{"round_id": 116, "round_date": "2026-10-18", "index": 27.3}],
+    "next_target": {"course_name": "Shadow Hills Golf Course", "tee_name": "White", "score": 97, "new_index": 26.9}
+  },
+  "rounds_count": 6,
+  "strokes_gained": {
+    "rounds": 3, "per_18": true,
+    "driving": 0.6, "approach": -12.0, "short": -0.6, "putting": -4.0,
+    "weakest": "approach"
+  },
+  "blow_ups": {
+    "holes": 45, "double_or_worse": 19, "rate": 0.42, "strokes_beyond_double": 16,
+    "last_round": {"round_id": 116, "round_date": "2026-10-18", "score": 104, "capped_score": 96}
+  },
+  "scoring_by_par": [{"par": 3, "holes": 11, "avg_to_par": 1.6}]
+}
+```
+
+- `settings` is `null` until the player saves one. Every field in it is optional.
+- `handicap.history` is the index **after** each round, `null` while fewer than
+  3 differentials exist. `low_index` is the lowest computed value in it.
+- `next_target` is the highest whole score at the home tees (falling back to
+  the most recent round's tees) that would lower the current index — `null`
+  when there is no computed index or no tees to aim at. It assumes no hole
+  exceeds net double bogey.
+- `strokes_gained` averages the four categories over the last 5 rounds that
+  have all four, scaled to 18 holes. `null` with no such rounds. `weakest` is
+  the most negative category.
+- `blow_ups` and `scoring_by_par` use per-hole data (`hole_scores`) only.
+  `capped_score` is the last round with every hole held to double bogey —
+  what blow-ups cost, not a handicap figure.
+
+```
+PUT /api/v1/profile
+```
+
+```json
+{"user_id": "550e8400-…", "home_course_id": "7b12ekdz", "home_course_name": "Shadow Hills Golf Course",
+ "home_tee_name": "White", "home_tee_rating": 71.4, "home_tee_slope": 120, "home_course_par": 72}
+```
+
+Upserts the settings; omitted fields keep their value, explicit `null` clears
+one. Returns `{"settings": {...}}`.
+
 ### Round History
 
 ```
@@ -387,6 +448,12 @@ a stray line rather than a lost reply.
 - `penalty_strokes` int, default 0
 - UNIQUE (`round_id`, `hole_number`)
 
+**`user_profiles`** (migration 023)
+- `user_id` text PK (lowercase UUID)
+- `home_course_id`, `home_course_name`, `home_tee_name` text, nullable
+- `home_tee_rating` numeric, `home_tee_slope`, `home_course_par` int, nullable
+- `created_at`, `updated_at` timestamptz
+
 **`courses`**
 - `id` uuid PK
 - `external_id` text unique
@@ -443,6 +510,7 @@ seam — this table is the reason it exists.
 | 2026-08-21 | 0.7.1 | Fix: `manual_course` stats summed all par values regardless of holes played, so partial rounds reported a wrong `strokes_over_under`. Now matched by `hole_number`. |
 | 2026-08-29 | 1.2.0 | Added `POST /coach/chat/stream` (SSE). The coach LLM no longer emits JSON — it writes the line-tagged format above, parsed by `coach_format.py`. `drill_recommendations` gains `steps`; `instructions` stays as a joined string for older clients. `confidence` is now computed from the data inventory rather than self-reported by the model, and conversation titling moved off the request path. |
 | 2026-08-28 | 1.1.0 | Added `first_putt` and `penalty_strokes` to `hole_data`, and the `hole_scores` table (migration 020). Per-hole data is now persisted rather than discarded, so rounds can be recomputed. `round_stats` gains `total_penalty_strokes` and `avg_first_putt_ft`. Both new fields are recorded but not yet used in the SG figures — see `docs/SG_REBUILD.md`. |
+| 2026-12-04 | 1.4.0 | `GET`/`PUT /api/v1/profile`: settings (home course + tees) and server-computed profile analytics — handicap trend, low index and next-round target, strokes gained per 18 with the weakest category, blow-up holes, scoring by par. Migration 023 (`user_profiles`). |
 | 2026-12-04 | 1.3.0 | Server-owned rolling handicap index (WHS): `GET /api/v1/handicap`; `POST /rounds` stores tee rating/slope and the round's score differential, plays the round off the computed index, and returns `handicap_source` + `score_differential`. Payload `handicap_index` becomes a seed. `manual_course` gains optional `rating`/`slope`; `hole_data` gains optional `stroke_index`. Migration 022. |
 | 2026-09-02 | 1.2.1 | Strokes-gained attribution rebuilt on the surface's own conditional expectations: the four `sg_*` values now telescope exactly to expected-minus-actual per hole, no legal scorecard raises (handicap > 18 with an unrecorded first putt used to crash stats out of the round silently), first-putt buckets priced at model certainty-equivalents, penalties documented as inside `sg_approach`'s counts. Shapes unchanged; every number changes slightly. Old rounds are recomputable from `hole_scores`. |
 

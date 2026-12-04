@@ -8,7 +8,7 @@
 import SwiftUI
 
 struct ContentView: View {
-    enum Tab: Hashable { case coach, newRound, history }
+    enum Tab: Hashable { case coach, newRound, history, profile }
 
     @State private var selection: Tab = .coach
     @State private var showWelcome = !HandicapStore.shared.hasOnboarded
@@ -31,6 +31,12 @@ struct ContentView: View {
                 .tag(Tab.history)
                 .tabItem {
                     Label("History", systemImage: "list.bullet.rectangle.portrait")
+                }
+
+            ProfileView()
+                .tag(Tab.profile)
+                .tabItem {
+                    Label("Profile", systemImage: "person.crop.circle")
                 }
         }
         .tint(.forestGreen)

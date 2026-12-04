@@ -344,6 +344,92 @@
         "title": "Message",
         "type": "object"
       },
+      "ProfileSettingsUpdate": {
+        "description": "Omitted fields keep their stored value; an explicit null clears one.",
+        "properties": {
+          "home_course_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Course Id"
+          },
+          "home_course_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Course Name"
+          },
+          "home_course_par": {
+            "anyOf": [
+              {
+                "maximum": 80.0,
+                "minimum": 27.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Course Par"
+          },
+          "home_tee_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Tee Name"
+          },
+          "home_tee_rating": {
+            "anyOf": [
+              {
+                "maximum": 90.0,
+                "minimum": 40.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Tee Rating"
+          },
+          "home_tee_slope": {
+            "anyOf": [
+              {
+                "maximum": 155.0,
+                "minimum": 55.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Tee Slope"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "ProfileSettingsUpdate",
+        "type": "object"
+      },
       "RoundPayload": {
         "properties": {
           "course": {
@@ -936,6 +1022,79 @@
           }
         },
         "summary": "Get Handicap"
+      }
+    },
+    "/api/v1/profile": {
+      "get": {
+        "description": "Everything the Profile screen shows, computed from the player's rounds.",
+        "operationId": "get_profile_api_v1_profile_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Profile"
+      },
+      "put": {
+        "description": "Upsert profile settings. Omitted fields keep their value.",
+        "operationId": "put_profile_api_v1_profile_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Profile"
       }
     },
     "/api/v1/rounds": {
