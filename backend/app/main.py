@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from dataclasses import dataclass
 from typing import List, Dict, Any, Optional
 import json
+from datetime import datetime, timezone
 import queue
 import threading
 
@@ -12,6 +13,8 @@ from app.core.config import get_settings
 from app.core.baselines import get_baseline_for_handicap
 from app.core.scorecard_stats import calculate_round_stats
 from app.core.handicap import WINDOW, Hole, handicap_index, round_differential
+from app.core.profile_stats import blow_ups, index_history, next_target, scoring_by_par, strokes_gained_summary
+from app.models.profile import ProfileSettingsUpdate
 from app.models.round import (
     RoundPayload, CoachQuery, CoachResponse, CoachChatRequest, CoachChatResponse,
     Message, ConversationSummary, ShotModel, DrillRecommendation, LIE_CODES, CLUB_CODES
@@ -428,6 +431,122 @@ def get_handicap(user_id: str):
             for i, r in enumerate(window)
         ],
     }
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# PROFILE
+# ──────────────────────────────────────────────────────────────────────────────
+
+_PROFILE_FIELDS = (
+    "home_course_id", "home_course_name", "home_tee_name",
+    "home_tee_rating", "home_tee_slope", "home_course_par",
+)
+
+
+def _profile_settings(supabase, user_id: str) -> Optional[Dict[str, Any]]:
+    """Saved settings, or None if there are none (or migration 023 is missing)."""
+    try:
+        rows = (
+            supabase.table("user_profiles").select(",".join(_PROFILE_FIELDS))
+            .eq("user_id", user_id).limit(1).execute().data
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"Warning: profile settings unavailable (is migration 023 applied?): {e}")
+        return None
+    return rows[0] if rows else None
+
+
+@app.get("/api/v1/profile")
+def get_profile(user_id: str):
+    """Everything the Profile screen shows, computed from the player's rounds."""
+    supabase = get_supabase()
+    user_id = user_id.strip().lower()
+    settings = _profile_settings(supabase, user_id)
+
+    rounds = (
+        supabase.table("rounds")
+        .select("id,round_date,course,tee_name,tee_rating,tee_slope,score_differential,handicap_index")
+        .eq("user_id", user_id).order("round_date").order("id").execute().data or []
+    )
+    stats = (
+        supabase.table("round_stats")
+        .select("round_id,sg_driving,sg_approach,sg_short,sg_putting")
+        .eq("user_id", user_id).execute().data or []
+    )
+    holes = (
+        supabase.table("hole_scores").select("round_id,hole_number,par,score")
+        .eq("user_id", user_id).execute().data or []
+    )
+    for h in holes:
+        h["round_id"] = int(h["round_id"])
+
+    # Handicap: trend, low point, and the score that would move it.
+    history = index_history(rounds)
+    computed = [h["index"] for h in history if h["index"] is not None]
+    if computed:
+        current, source = computed[-1], "computed"
+    else:
+        seeded = [r["handicap_index"] for r in rounds if r.get("handicap_index") is not None]
+        current, source = (float(seeded[-1]) if seeded else None), "provided"
+
+    tees = None
+    if settings and settings.get("home_tee_rating") and settings.get("home_tee_slope"):
+        tees = (settings.get("home_course_name"), settings.get("home_tee_name"),
+                float(settings["home_tee_rating"]), int(settings["home_tee_slope"]))
+    else:
+        last = next((r for r in reversed(rounds) if r.get("tee_rating") and r.get("tee_slope")), None)
+        if last:
+            course = last.get("course") or {}
+            tees = (course.get("name") if isinstance(course, dict) else None, last.get("tee_name"),
+                    float(last["tee_rating"]), int(last["tee_slope"]))
+    target = None
+    if source == "computed" and tees:
+        diffs = [float(r["score_differential"]) for r in rounds if r.get("score_differential") is not None]
+        found = next_target(diffs, current, tees[2], tees[3])
+        if found:
+            target = {"course_name": tees[0], "tee_name": tees[1], **found}
+
+    # Strokes gained, newest rounds first.
+    date_of = {r["id"]: r["round_date"] for r in rounds}
+    for s in stats:
+        s["round_id"] = int(s["round_id"])
+    stats.sort(key=lambda s: (date_of.get(s["round_id"], ""), s["round_id"]), reverse=True)
+    holes_by_round: Dict[int, int] = {}
+    for h in holes:
+        holes_by_round[h["round_id"]] = holes_by_round.get(h["round_id"], 0) + 1
+
+    with_holes = [r for r in rounds if r["id"] in holes_by_round]
+    return {
+        "user_id": user_id,
+        "settings": settings,
+        "handicap": {
+            "index": current,
+            "source": source,
+            "low_index": min(computed) if computed else None,
+            "history": history,
+            "next_target": target,
+        },
+        "rounds_count": len(rounds),
+        "strokes_gained": strokes_gained_summary(stats, holes_by_round),
+        "blow_ups": blow_ups(holes, with_holes[-1] if with_holes else None),
+        "scoring_by_par": scoring_by_par(holes),
+    }
+
+
+@app.put("/api/v1/profile")
+def put_profile(payload: ProfileSettingsUpdate):
+    """Upsert profile settings. Omitted fields keep their value."""
+    supabase = get_supabase()
+    user_id = payload.user_id.strip().lower()
+    changes = payload.model_dump(exclude_unset=True, exclude={"user_id"})
+    try:
+        supabase.table("user_profiles").upsert(
+            {"user_id": user_id, **changes, "updated_at": datetime.now(timezone.utc).isoformat()},
+            on_conflict="user_id",
+        ).execute()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail=f"Profile settings unavailable — is migration 023 applied? ({e})")
+    return {"settings": _profile_settings(supabase, user_id)}
 
 
 # ──────────────────────────────────────────────────────────────────────────────
