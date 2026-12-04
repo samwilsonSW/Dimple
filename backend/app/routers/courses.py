@@ -2,15 +2,26 @@
 Course search and caching endpoints.
 """
 
+import copy
 import math
+import time
 
 from fastapi import APIRouter, HTTPException, Query
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
+
+import requests
 
 from app.services.course_api import search_courses, get_course_details
 from app.services.supabase_client import get_supabase
 
 router = APIRouter(prefix="/api/v1/courses", tags=["courses"])
+
+
+# GolfCourseAPI allows 50 requests a day, and the app searches as the player
+# types. Course names don't change, so identical queries are served from
+# memory for a day. Per-process: a restart empties it, which is fine.
+SEARCH_CACHE_SECONDS = 24 * 3600
+_SEARCH_CACHE: Dict[Tuple[str, int], Tuple[float, List[Dict[str, Any]]]] = {}
 
 
 def distance_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -43,10 +54,23 @@ def search_course_by_name(
     Queries GolfCourseAPI.com and returns matching courses, nearest first
     when the player's location is given.
     """
-    try:
-        results = search_courses(q, limit=limit)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Course API error: {str(e)}")
+    key = (" ".join(q.lower().split()), limit)
+    cached = _SEARCH_CACHE.get(key)
+    if cached and time.time() - cached[0] < SEARCH_CACHE_SECONDS:
+        results = copy.deepcopy(cached[1])
+    else:
+        try:
+            results = search_courses(q, limit=limit)
+        except requests.HTTPError as e:
+            if e.response is not None and e.response.status_code == 429:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Course search has hit its daily limit. Try again tomorrow, or enter the course manually.",
+                )
+            raise HTTPException(status_code=502, detail=f"Course API error: {str(e)}")
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Course API error: {str(e)}")
+        _SEARCH_CACHE[key] = (time.time(), copy.deepcopy(results))
     if lat is not None and lon is not None:
         results = sort_by_proximity(results, lat, lon)
 
