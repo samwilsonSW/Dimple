@@ -6,7 +6,7 @@
 
 ## Version
 
-`1.2.0` — matches `backend/app/main.py`
+`1.3.0` — matches `backend/app/main.py`
 
 ---
 
@@ -106,6 +106,18 @@ POST /api/v1/rounds
   penalty to a swing; the cost lands in `sg_approach`'s stroke count and the
   baselines price average penalty exposure, so ordinary penalty frequency
   nets zero. See `docs/SG_REBUILD.md`, "State of play".
+- `handicap_index` on the payload is a **seed, not the truth.** The server
+  computes the player's index from their own posted rounds (see *Handicap*
+  below) and uses that for strokes gained and stats. The payload value is
+  used only while the player has fewer than 3 score differentials.
+- `tee_box.rating` / `tee_box.slope` are now **stored** on the round
+  (migration 022) — they are what a score differential is made from. A round
+  without them still posts; it just adds no differential.
+- `manual_course` may carry optional `rating` (float) and `slope` (int) for
+  the 18-hole course, for the same reason.
+- `hole_data[].stroke_index` (1–18, optional) is the hole's handicap ranking,
+  used to cap hole scores at net double bogey. Absent, handicap strokes are
+  spread evenly across the holes played — an approximation, documented as one.
 - `manual_course.par_values` is the whole course; `strokes_over_under` and
   `avg_score_to_par` count only the holes present in `hole_data`, matched by
   `hole_number`. A front-nine round on an 18-hole manual course is scored
@@ -116,6 +128,9 @@ POST /api/v1/rounds
 {
   "round_id": 42,
   "status": "success",
+  "handicap_index": 27.4,
+  "handicap_source": "computed",
+  "score_differential": 25.9,
   "round_stats": {
     "total_score": 85,
     "sg_putting": -1.2,
@@ -240,6 +255,47 @@ GET /api/v1/courses/{course_id}
 
 ---
 
+### Handicap
+
+```
+GET /api/v1/handicap?user_id={uuid}
+```
+
+```json
+{
+  "user_id": "550e8400-e29b-41d4-a716-446655440000",
+  "handicap_index": 27.4,
+  "source": "computed",
+  "differentials_count": 6,
+  "differentials_used": 2,
+  "adjustment": -1.0,
+  "differentials": [
+    {"round_id": 116, "round_date": "2026-10-18", "differential": 30.7, "used": false, "estimated": false}
+  ]
+}
+```
+
+World Handicap System, server-owned:
+
+- **Score differential** = (113 / slope) × (adjusted gross − course rating),
+  one decimal. PCC is taken as 0.
+- **Adjusted gross** caps each hole at net double bogey: par + 2 + the
+  handicap strokes received there, from the course handicap at the time of
+  the round (index × slope/113 + rating − par).
+- **9-hole rounds** (WHS 2024): the 9-hole differential plus the expected
+  differential for the other nine, `0.52 × index + 1.2`. A 9-hole rating is
+  half the 18-hole rating; slope is the same.
+- **Index** = mean of the lowest *n* of the most recent 20 differentials,
+  with the WHS small-sample table (3 → lowest 1, −2.0 · 4 → 1, −1.0 · 5 → 1 ·
+  6 → 2, −1.0 · 7–8 → 2 · 9–11 → 3 · 12–14 → 4 · 15–16 → 5 · 17–18 → 6 ·
+  19 → 7 · 20 → 8), one decimal, capped at 54.0.
+- Fewer than 3 differentials → `source: "provided"`, the latest
+  payload-supplied index, `handicap_index` null if there is none.
+- Each round stores the index it was **played off** (computed from earlier
+  rounds only), so posting a round never changes its own SG baseline.
+- `estimated: true` marks a differential whose tees were assumed rather than
+  known (back-filled rounds — see `scripts/backfill_handicap.py`).
+
 ### Round History
 
 ```
@@ -287,7 +343,11 @@ a stray line rather than a lost reply.
 - `handicap_index` numeric
 - `reflection` text (optional)
 - `course_id` text (optional, from API)
-- `tee_name`, `tee_rating`, `tee_slope` (optional)
+- `tee_name`, `tee_rating`, `tee_slope` (optional, migration 022 — listed
+  here earlier but never actually created until then)
+- `rating_estimated` boolean, default false (migration 022) — the tees behind
+  the rating/slope were assumed, not known
+- `score_differential` numeric, nullable (migration 022)
 - `manual_course` jsonb (optional)
 - `total_score`, `total_putts` int
 - `created_at` timestamp
@@ -383,6 +443,7 @@ seam — this table is the reason it exists.
 | 2026-08-21 | 0.7.1 | Fix: `manual_course` stats summed all par values regardless of holes played, so partial rounds reported a wrong `strokes_over_under`. Now matched by `hole_number`. |
 | 2026-08-29 | 1.2.0 | Added `POST /coach/chat/stream` (SSE). The coach LLM no longer emits JSON — it writes the line-tagged format above, parsed by `coach_format.py`. `drill_recommendations` gains `steps`; `instructions` stays as a joined string for older clients. `confidence` is now computed from the data inventory rather than self-reported by the model, and conversation titling moved off the request path. |
 | 2026-08-28 | 1.1.0 | Added `first_putt` and `penalty_strokes` to `hole_data`, and the `hole_scores` table (migration 020). Per-hole data is now persisted rather than discarded, so rounds can be recomputed. `round_stats` gains `total_penalty_strokes` and `avg_first_putt_ft`. Both new fields are recorded but not yet used in the SG figures — see `docs/SG_REBUILD.md`. |
+| 2026-12-04 | 1.3.0 | Server-owned rolling handicap index (WHS): `GET /api/v1/handicap`; `POST /rounds` stores tee rating/slope and the round's score differential, plays the round off the computed index, and returns `handicap_source` + `score_differential`. Payload `handicap_index` becomes a seed. `manual_course` gains optional `rating`/`slope`; `hole_data` gains optional `stroke_index`. Migration 022. |
 | 2026-09-02 | 1.2.1 | Strokes-gained attribution rebuilt on the surface's own conditional expectations: the four `sg_*` values now telescope exactly to expected-minus-actual per hole, no legal scorecard raises (handicap > 18 with an unrecorded first putt used to crash stats out of the round silently), first-putt buckets priced at model certainty-equivalents, penalties documented as inside `sg_approach`'s counts. Shapes unchanged; every number changes slightly. Old rounds are recomputable from `hole_scores`. |
 
 `0.7.2` is proposed on `feature/coach-context-memory` (conversation summary,

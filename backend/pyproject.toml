@@ -26,3 +26,12 @@ dependencies = [
 # There is no installable package here — app/ is imported from the backend
 # directory, not built. Without this uv tries to build a wheel and fails.
 package = false
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+# Tests import `app.*` the way the server does, from the backend directory.
+pythonpath = ["."]

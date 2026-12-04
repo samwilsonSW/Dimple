@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import json
 import queue
 import threading
@@ -11,6 +11,7 @@ import threading
 from app.core.config import get_settings
 from app.core.baselines import get_baseline_for_handicap
 from app.core.scorecard_stats import calculate_round_stats
+from app.core.handicap import WINDOW, Hole, handicap_index, round_differential
 from app.models.round import (
     RoundPayload, CoachQuery, CoachResponse, CoachChatRequest, CoachChatResponse,
     Message, ConversationSummary, ShotModel, DrillRecommendation, LIE_CODES, CLUB_CODES
@@ -127,6 +128,27 @@ def generate_shot_narrative(shot: ShotModel) -> str:
 # INGESTION ENDPOINT
 # ──────────────────────────────────────────────────────────────────────────────
 
+def _differential_history(supabase, user_id: str, before_date: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:
+    """A player's rounds with a stored score differential, oldest first.
+
+    None (not []) when the columns don't exist yet — migration 022 is applied by
+    hand, and a missing migration must not stop a round from posting.
+    """
+    try:
+        query = (
+            supabase.table("rounds")
+            .select("id,round_date,score_differential,rating_estimated,handicap_index")
+            .eq("user_id", user_id)
+        )
+        if before_date:
+            query = query.lt("round_date", before_date)
+        rows = query.order("round_date").order("id").execute().data or []
+    except Exception as e:  # noqa: BLE001
+        print(f"Warning: handicap history unavailable (is migration 022 applied?): {e}")
+        return None
+    return [r for r in rows if r.get("score_differential") is not None]
+
+
 @app.post("/api/v1/rounds")
 def ingest_round(payload: RoundPayload):
     """
@@ -135,12 +157,26 @@ def ingest_round(payload: RoundPayload):
     """
     supabase = get_supabase()
 
+    # 0) The index this round is played off: computed from the player's earlier
+    #    rounds, or the payload's seed until there are 3 differentials.
+    history = _differential_history(supabase, payload.user_id, before_date=payload.round_date)
+    computed = handicap_index([float(r["score_differential"]) for r in history]) if history else None
+    played_off = computed.value if computed else payload.handicap_index
+    handicap_source = "computed" if computed else "provided"
+
+    rating = (payload.tee_box.rating if payload.tee_box else None) or (
+        payload.manual_course.rating if payload.manual_course else None
+    )
+    slope = (payload.tee_box.slope if payload.tee_box else None) or (
+        payload.manual_course.slope if payload.manual_course else None
+    )
+
     # 1) Insert round metadata (including reflection and manual_course if provided)
     round_insert = {
         "user_id": payload.user_id,
         "round_date": payload.round_date,
         "course": payload.course,
-        "handicap_index": payload.handicap_index,
+        "handicap_index": played_off,
         "reflection": payload.reflection,
     }
     # Add manual_course JSONB if present (mutually exclusive with course_id)
@@ -177,7 +213,7 @@ def ingest_round(payload: RoundPayload):
             )
 
     # 4) Calculate SG and build rows
-    baseline = get_baseline_for_handicap(payload.handicap_index)
+    baseline = get_baseline_for_handicap(played_off)
     embeddings_rows: List[Dict[str, Any]] = []
 
     # Pre-compute putting SG per hole
@@ -297,9 +333,9 @@ def ingest_round(payload: RoundPayload):
             
             stats = calculate_round_stats(
                 hole_data=payload.hole_data,
-                handicap=payload.handicap_index,
-                course_rating=payload.tee_box.rating if payload.tee_box else None,
-                course_slope=payload.tee_box.slope if payload.tee_box else None,
+                handicap=played_off,
+                course_rating=rating,
+                course_slope=slope,
                 manual_par_values=manual_par_values,
             )
             stats_row = {
@@ -313,11 +349,34 @@ def ingest_round(payload: RoundPayload):
             # Don't fail ingestion if stats calc fails
             print(f"Warning: Failed to calculate round stats: {e}")
 
+    # Score differential — what the next round's index is built from. Stored in
+    # a separate update so a database without migration 022 still takes the round.
+    score_diff = None
+    if rating and slope:
+        if payload.hole_data:
+            score_diff = round_differential(
+                [Hole(par=h.par, score=h.score, stroke_index=h.stroke_index) for h in payload.hole_data],
+                rating, slope, played_off,
+            )
+        elif payload.total_score:
+            score_diff = round_differential([], rating, slope, played_off, total_score=payload.total_score)
+        try:
+            supabase.table("rounds").update({
+                "tee_name": payload.tee_box.tee_name if payload.tee_box else None,
+                "tee_rating": rating,
+                "tee_slope": slope,
+                "score_differential": score_diff,
+            }).eq("id", round_id).execute()
+        except Exception as e:  # noqa: BLE001
+            print(f"Warning: Failed to store tee/differential (is migration 022 applied?): {e}")
+
     response = {
         "round_id": round_id,
         "shots_ingested": len(embeddings_rows),
         "shots_with_sg": shots_with_sg,
-        "handicap_index": payload.handicap_index,
+        "handicap_index": played_off,
+        "handicap_source": handicap_source,
+        "score_differential": score_diff,
         "reflection_saved": payload.reflection is not None,
         "holes_stored": holes_stored,
         "status": "success",
@@ -326,6 +385,49 @@ def ingest_round(payload: RoundPayload):
         response["round_stats"] = round_stats
     
     return response
+
+
+@app.get("/api/v1/handicap")
+def get_handicap(user_id: str):
+    """The player's current WHS index and the differentials behind it."""
+    supabase = get_supabase()
+    user_id = user_id.strip().lower()
+    history = _differential_history(supabase, user_id)
+    if history is None:
+        raise HTTPException(status_code=503, detail="Handicap data unavailable — migration 022 not applied.")
+
+    window = history[-WINDOW:]
+    result = handicap_index([float(r["score_differential"]) for r in window])
+    if result:
+        value, source = result.value, "computed"
+    else:
+        # Not enough differentials yet: fall back to the latest index on a round.
+        latest = (
+            supabase.table("rounds").select("handicap_index").eq("user_id", user_id)
+            .order("round_date", desc=True).order("id", desc=True).limit(1).execute().data
+        )
+        value = float(latest[0]["handicap_index"]) if latest and latest[0].get("handicap_index") is not None else None
+        source = "provided"
+
+    used = set(result.used) if result else set()
+    return {
+        "user_id": user_id,
+        "handicap_index": value,
+        "source": source,
+        "differentials_count": len(window),
+        "differentials_used": len(used),
+        "adjustment": result.adjustment if result else None,
+        "differentials": [
+            {
+                "round_id": r["id"],
+                "round_date": r["round_date"],
+                "differential": float(r["score_differential"]),
+                "used": i in used,
+                "estimated": bool(r.get("rating_estimated")),
+            }
+            for i, r in enumerate(window)
+        ],
+    }
 
 
 # ──────────────────────────────────────────────────────────────────────────────

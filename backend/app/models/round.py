@@ -136,6 +136,11 @@ class HoleResult(BaseModel):
     score: int = Field(..., ge=1, le=15)
     putts: int = Field(default=2, ge=0, le=10)
     fairway: Optional[bool] = None  # True = hit, False = missed, None = par 3
+    stroke_index: Optional[int] = Field(
+        None, ge=1, le=18,
+        description="Hole handicap (1 = hardest). Sets where handicap strokes fall "
+                    "when capping at net double bogey; absent, they are spread evenly.",
+    )
     gir: Optional[bool] = None      # Green in regulation
     first_putt: Optional[Literal["tap_in", "short", "mid", "long"]] = Field(
         None,
@@ -169,6 +174,8 @@ class ManualCourse(BaseModel):
     """User-entered course data for rounds not in GolfCourseAPI.com."""
     holes: int = Field(..., ge=9, le=18, description="9 or 18 holes")
     par_values: List[int] = Field(..., description="Per-hole par values, count must equal holes")
+    rating: Optional[float] = Field(None, ge=40, le=90, description="18-hole course rating, for the score differential")
+    slope: Optional[int] = Field(None, ge=55, le=155, description="18-hole slope rating, for the score differential")
     
     @field_validator("par_values")
     @classmethod
