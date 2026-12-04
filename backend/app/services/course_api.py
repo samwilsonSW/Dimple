@@ -53,6 +53,8 @@ def search_courses(query: str, limit: int = 10) -> List[Dict[str, Any]]:
             "city": loc.get("city", ""),
             "state": loc.get("state", ""),
             "country": loc.get("country", ""),
+            "latitude": loc.get("latitude"),
+            "longitude": loc.get("longitude"),
             "holes": 18,
         })
 

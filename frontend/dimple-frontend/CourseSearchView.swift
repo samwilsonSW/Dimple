@@ -71,10 +71,21 @@ struct CourseSearchView: View {
                 .padding(.bottom, 12)
 
             content
+                .contentShape(Rectangle())
+                .onTapGesture { searchFocused = false }
         }
         .navigationTitle("New Round")
         .navigationBarTitleDisplayMode(.large)
-        .onAppear { searchFocused = true }
+        .onAppear {
+            LocationProvider.shared.start()
+            searchFocused = true
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { searchFocused = false }
+            }
+        }
     }
 
     // MARK: Search Bar
@@ -90,6 +101,7 @@ struct CourseSearchView: View {
                 .focused($searchFocused)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
+                .onSubmit { searchFocused = false }
                 .onChange(of: vm.query) { _, _ in vm.queryChanged() }
 
             if !vm.query.isEmpty {
@@ -199,6 +211,10 @@ struct CourseSearchView: View {
                             Text("•")
                         }
                         Text("\(holes) holes")
+                    }
+                    if let miles = course.distanceMiles {
+                        Text("•")
+                        Text(distanceText(miles))
                     }
                 }
                 .font(.caption)
@@ -485,4 +501,10 @@ struct CourseTeePickerView: View {
         default: return Color.forestGreen
         }
     }
+}
+
+
+/// "3 mi" nearby, "850 mi" far; tenths under 10 miles.
+func distanceText(_ miles: Double) -> String {
+    miles < 10 ? String(format: "%.1f mi", miles) : "\(Int(miles.rounded())) mi"
 }

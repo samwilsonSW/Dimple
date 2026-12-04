@@ -54,7 +54,7 @@ jobs:
       - name: Handicap, profile + coach-context tests
         # WHS arithmetic (app/core/handicap.py) and profile analytics
         # (app/core/profile_stats.py). Offline, fabricated rounds.
-        run: uv run pytest tests/test_handicap.py tests/test_profile_stats.py tests/test_coach_context.py -q
+        run: uv run pytest tests/test_handicap.py tests/test_profile_stats.py tests/test_coach_context.py tests/test_course_proximity.py -q
 
       - name: Strokes-gained gates
         # Conservation, totality, and self-play zero-mean on the live SG path.

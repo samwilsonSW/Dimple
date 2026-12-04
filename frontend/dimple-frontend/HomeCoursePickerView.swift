@@ -22,15 +22,17 @@ struct HomeCoursePickerView: View {
                     NavigationLink(value: course) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(course.name).font(.body)
-                            if !course.location.isEmpty {
-                                Text(course.location).font(.caption).foregroundStyle(Color(.secondaryLabel))
-                            }
+                            Text([course.location, course.distanceMiles.map { distanceText($0) }]
+                                .compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(Color(.secondaryLabel))
                         }
                     }
                 }
             }
             .searchable(text: $vm.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search courses")
             .onChange(of: vm.query) { _, _ in vm.queryChanged() }
+            .scrollDismissesKeyboard(.immediately)
+            .onAppear { LocationProvider.shared.start() }
             .navigationTitle("Home Course")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: Course.self) { course in

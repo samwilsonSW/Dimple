@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import Supabase
 
@@ -18,6 +19,13 @@ class CourseService {
             URLQueryItem(name: "q", value: trimmed),
             URLQueryItem(name: "limit", value: String(limit)),
         ]
+        // Nearest first when we know where the player is.
+        if let loc = LocationProvider.shared.location {
+            components.queryItems? += [
+                URLQueryItem(name: "lat", value: String(format: "%.4f", loc.coordinate.latitude)),
+                URLQueryItem(name: "lon", value: String(format: "%.4f", loc.coordinate.longitude)),
+            ]
+        }
 
         let response: CourseSearchResponse = try await get(url: components.url!)
         return response.courses
