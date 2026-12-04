@@ -16,6 +16,8 @@ struct Course: Decodable, Identifiable, Hashable {
     let state: String?
     let country: String?
     let holesCount: Int?
+    /// Miles from the player; only present when search was sent a location.
+    let distanceMiles: Double?
 
     /// "Lubbock, TX" — omits whichever component is missing.
     var location: String {
@@ -26,6 +28,7 @@ struct Course: Decodable, Identifiable, Hashable {
         case id, name, city, state, country, holes
         case clubName = "club_name"
         case holesCount = "holes_count"
+        case distanceMiles = "distance_miles"
     }
 
     init(from decoder: Decoder) throws {
@@ -38,6 +41,7 @@ struct Course: Decodable, Identifiable, Hashable {
         country = try c.decodeIfPresent(String.self, forKey: .country)
         holesCount = try c.decodeIfPresent(Int.self, forKey: .holes)
             ?? c.decodeIfPresent(Int.self, forKey: .holesCount)
+        distanceMiles = try c.decodeIfPresent(Double.self, forKey: .distanceMiles)
     }
 }
 

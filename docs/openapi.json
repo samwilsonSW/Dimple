@@ -891,7 +891,7 @@
     },
     "/api/v1/courses/search": {
       "get": {
-        "description": "Search for golf courses by name.\nQueries GolfCourseAPI.com and returns matching courses.",
+        "description": "Search for golf courses by name.\nQueries GolfCourseAPI.com and returns matching courses, nearest first\nwhen the player's location is given.",
         "operationId": "search_course_by_name_api_v1_courses_search_get",
         "parameters": [
           {
@@ -916,6 +916,46 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Player latitude \u2014 sorts results nearest first",
+            "in": "query",
+            "name": "lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Player latitude \u2014 sorts results nearest first",
+              "title": "Lat"
+            }
+          },
+          {
+            "description": "Player longitude",
+            "in": "query",
+            "name": "lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Player longitude",
+              "title": "Lon"
             }
           }
         ],

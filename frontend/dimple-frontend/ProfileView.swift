@@ -172,15 +172,7 @@ private struct StrokesGainedCard: View {
             Text("BIGGEST LEAK").font(.caption).fontWeight(.semibold).foregroundStyle(Color(.secondaryLabel))
             Text("\(sg.weakestLabel): \(signed(sg.weakestValue)) strokes per round")
                 .font(.title3).fontWeight(.bold)
-            Chart(sg.categories, id: \.key) { c in
-                BarMark(x: .value("Strokes", c.value), y: .value("Category", c.label))
-                    .foregroundStyle(c.value < 0 ? Color.red.opacity(0.75) : Color.sageGreen)
-                    .annotation(position: c.value < 0 ? .leading : .trailing) {
-                        Text(signed(c.value)).font(.caption2).monospacedDigit()
-                    }
-            }
-            .chartXAxis(.hidden)
-            .frame(height: 140)
+            SGBars(categories: sg.categories)
             Text("Strokes gained per 18, last \(sg.rounds) round\(sg.rounds == 1 ? "" : "s"). Compared against golfers up to a 25 handicap.")
                 .font(.caption).foregroundStyle(Color(.secondaryLabel))
         }
@@ -233,6 +225,46 @@ private struct ScoringByParCard: View {
             Text("Average strokes over par per hole.").font(.caption).foregroundStyle(Color(.secondaryLabel))
         }
         .profileCard()
+    }
+}
+
+/// One row per category: label and value on top, a bar from the centre line
+/// underneath. Plain views, not Swift Charts — the chart's axis labels sat on
+/// top of the bars.
+private struct SGBars: View {
+    let categories: [(key: String, label: String, value: Double)]
+
+    private var maxMagnitude: Double { max(categories.map { abs($0.value) }.max() ?? 1, 1) }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ForEach(categories, id: \.key) { c in
+                VStack(spacing: 4) {
+                    HStack {
+                        Text(c.label).font(.subheadline)
+                        Spacer()
+                        Text(String(format: c.value > 0 ? "+%.1f" : "%.1f", c.value))
+                            .font(.subheadline).fontWeight(.semibold).monospacedDigit()
+                            .foregroundStyle(c.value < 0 ? Color.red : Color.sageGreen)
+                    }
+                    GeometryReader { geo in
+                        let half = geo.size.width / 2
+                        let w = max(half * abs(c.value) / maxMagnitude, 3)
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color(.tertiarySystemFill)).frame(height: 8)
+                            Capsule()
+                                .fill(c.value < 0 ? Color.red.opacity(0.75) : Color.sageGreen)
+                                .frame(width: w, height: 8)
+                                .offset(x: c.value < 0 ? half - w : half)
+                            Rectangle().fill(Color(.separator)).frame(width: 1, height: 14).offset(x: half)
+                        }
+                    }
+                    .frame(height: 14)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(c.label) \(String(format: "%+.1f", c.value)) strokes")
+            }
+        }
     }
 }
 

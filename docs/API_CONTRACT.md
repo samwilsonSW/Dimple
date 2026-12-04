@@ -6,7 +6,7 @@
 
 ## Version
 
-`1.4.0` — matches `backend/app/main.py`
+`1.4.2` — matches `backend/app/main.py`
 
 ---
 
@@ -244,11 +244,16 @@ GET /api/v1/coach/conversations/{id}/messages?user_id={uuid}
 ### Course Search
 
 ```
-GET /api/v1/courses/search?q={query}&limit=10
+GET /api/v1/courses/search?q={query}&limit=10[&lat={lat}&lon={lon}]
 → {"courses": [{"id": "21027", "name": "The Rawls Course", "city": "Lubbock", "state": "TX", "holes": 18}]}
 ```
 
 ```
+
+Each course carries `latitude`/`longitude` (nullable). With `lat` and `lon`,
+results are sorted nearest first and gain `distance_miles`; courses with no
+coordinates go last.
+
 GET /api/v1/courses/{course_id}
 → {"course": {"id": "21027", "name": "...", "tee_data": {...}, "hole_data": {...}}}
 ```
@@ -510,6 +515,8 @@ seam — this table is the reason it exists.
 | 2026-08-21 | 0.7.1 | Fix: `manual_course` stats summed all par values regardless of holes played, so partial rounds reported a wrong `strokes_over_under`. Now matched by `hole_number`. |
 | 2026-08-29 | 1.2.0 | Added `POST /coach/chat/stream` (SSE). The coach LLM no longer emits JSON — it writes the line-tagged format above, parsed by `coach_format.py`. `drill_recommendations` gains `steps`; `instructions` stays as a joined string for older clients. `confidence` is now computed from the data inventory rather than self-reported by the model, and conversation titling moved off the request path. |
 | 2026-08-28 | 1.1.0 | Added `first_putt` and `penalty_strokes` to `hole_data`, and the `hole_scores` table (migration 020). Per-hole data is now persisted rather than discarded, so rounds can be recomputed. `round_stats` gains `total_penalty_strokes` and `avg_first_putt_ft`. Both new fields are recorded but not yet used in the SG figures — see `docs/SG_REBUILD.md`. |
+| 2026-12-04 | 1.4.2 | `GET /courses/search` returns `latitude`/`longitude`, and with optional `lat`/`lon` sorts nearest first and adds `distance_miles`. |
+| 2026-12-04 | 1.4.1 | Coach context: both coach endpoints now build the prompt from the same player profile as `GET /profile` (handicap, next-round target, strokes gained per 18, blow-ups, scoring by par) plus the last 6 rounds by date played with course, holes played, score vs par and differential. The system prompt carries today's date and level-matched guidance. Replaces the undated last-3/last-5 summaries, which could not tell a 9-hole round from 18. Shapes unchanged. |
 | 2026-12-04 | 1.4.0 | `GET`/`PUT /api/v1/profile`: settings (home course + tees) and server-computed profile analytics — handicap trend, low index and next-round target, strokes gained per 18 with the weakest category, blow-up holes, scoring by par. Migration 023 (`user_profiles`). |
 | 2026-12-04 | 1.3.0 | Server-owned rolling handicap index (WHS): `GET /api/v1/handicap`; `POST /rounds` stores tee rating/slope and the round's score differential, plays the round off the computed index, and returns `handicap_source` + `score_differential`. Payload `handicap_index` becomes a seed. `manual_course` gains optional `rating`/`slope`; `hole_data` gains optional `stroke_index`. Migration 022. |
 | 2026-09-02 | 1.2.1 | Strokes-gained attribution rebuilt on the surface's own conditional expectations: the four `sg_*` values now telescope exactly to expected-minus-actual per hole, no legal scorecard raises (handicap > 18 with an unrecorded first putt used to crash stats out of the round silently), first-putt buckets priced at model certainty-equivalents, penalties documented as inside `sg_approach`'s counts. Shapes unchanged; every number changes slightly. Old rounds are recomputable from `hole_scores`. |
