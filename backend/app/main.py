@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from dataclasses import dataclass
 from typing import List, Dict, Any, Optional
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import queue
 import threading
 
@@ -14,6 +14,7 @@ from app.core.baselines import get_baseline_for_handicap
 from app.core.scorecard_stats import calculate_round_stats
 from app.core.handicap import WINDOW, Hole, handicap_index, round_differential
 from app.core.profile_stats import blow_ups, index_history, next_target, scoring_by_par, strokes_gained_summary
+from app.core.coach_context import coach_guidance, format_player_context
 from app.models.profile import ProfileSettingsUpdate
 from app.models.round import (
     RoundPayload, CoachQuery, CoachResponse, CoachChatRequest, CoachChatResponse,
@@ -456,29 +457,40 @@ def _profile_settings(supabase, user_id: str) -> Optional[Dict[str, Any]]:
     return rows[0] if rows else None
 
 
-@app.get("/api/v1/profile")
-def get_profile(user_id: str):
-    """Everything the Profile screen shows, computed from the player's rounds."""
-    supabase = get_supabase()
-    user_id = user_id.strip().lower()
-    settings = _profile_settings(supabase, user_id)
-
+def load_player_data(supabase, user_id: str) -> Dict[str, Any]:
+    """Everything profile analytics and the coach read, in four queries."""
     rounds = (
         supabase.table("rounds")
-        .select("id,round_date,course,tee_name,tee_rating,tee_slope,score_differential,handicap_index")
+        .select("id,round_date,course,manual_course,tee_name,tee_rating,tee_slope,rating_estimated,score_differential,handicap_index")
         .eq("user_id", user_id).order("round_date").order("id").execute().data or []
     )
     stats = (
         supabase.table("round_stats")
-        .select("round_id,sg_driving,sg_approach,sg_short,sg_putting")
+        .select("round_id,total_score,total_putts,gir_count,fairways_hit,fairways_possible,"
+                "total_penalty_strokes,sg_driving,sg_approach,sg_short,sg_putting")
         .eq("user_id", user_id).execute().data or []
     )
     holes = (
         supabase.table("hole_scores").select("round_id,hole_number,par,score")
         .eq("user_id", user_id).execute().data or []
     )
+    for row in stats:
+        row["round_id"] = int(row["round_id"])
     for h in holes:
         h["round_id"] = int(h["round_id"])
+    return {
+        "settings": _profile_settings(supabase, user_id),
+        "rounds": rounds,
+        "stats": stats,
+        "holes": holes,
+    }
+
+
+def build_player_profile(user_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    """The GET /profile body. The coach reads the same dict, so the phone and
+    the coach never disagree about a number."""
+    settings, rounds, holes = data["settings"], data["rounds"], data["holes"]
+    stats = list(data["stats"])
 
     # Handicap: trend, low point, and the score that would move it.
     history = index_history(rounds)
@@ -508,8 +520,6 @@ def get_profile(user_id: str):
 
     # Strokes gained, newest rounds first.
     date_of = {r["id"]: r["round_date"] for r in rounds}
-    for s in stats:
-        s["round_id"] = int(s["round_id"])
     stats.sort(key=lambda s: (date_of.get(s["round_id"], ""), s["round_id"]), reverse=True)
     holes_by_round: Dict[int, int] = {}
     for h in holes:
@@ -531,6 +541,14 @@ def get_profile(user_id: str):
         "blow_ups": blow_ups(holes, with_holes[-1] if with_holes else None),
         "scoring_by_par": scoring_by_par(holes),
     }
+
+
+@app.get("/api/v1/profile")
+def get_profile(user_id: str):
+    """Everything the Profile screen shows, computed from the player's rounds."""
+    supabase = get_supabase()
+    user_id = user_id.strip().lower()
+    return build_player_profile(user_id, load_player_data(supabase, user_id))
 
 
 @app.put("/api/v1/profile")
@@ -755,9 +773,11 @@ def fetch_reflections(supabase, user_id: str, limit: int = 3) -> str:
     return "\n".join(blocks)
 
 
-def build_system_prompt(inventory: Dict[str, Any]) -> str:
+def build_system_prompt(inventory: Dict[str, Any], guidance: str = "") -> str:
     """Build adaptive system prompt based on data inventory."""
     parts = ["You are Dimple Coach, an expert golf coach."]
+    if guidance:
+        parts.append(guidance)
     
     # Data disclaimer
     if inventory["has_round_stats"] and inventory["has_shots"]:
@@ -805,6 +825,7 @@ def build_user_prompt(
     sg_summary: str,
     reflection_text: str,
     conversation_history: List[Dict[str, str]] = None,
+    player_context: str = "",
 ) -> str:
     """Build user prompt with conditional sections."""
     parts = [f"Player Question: {question}", ""]
@@ -817,13 +838,18 @@ def build_user_prompt(
             parts.append(f"{role}: {msg['content']}")
         parts.append("")
     
-    # Scorecard summary
-    if round_stats_text and inventory["has_round_stats"]:
-        parts.extend([round_stats_text, ""])
-    
-    # Trends
-    if trend_text and inventory["has_trends"]:
-        parts.extend([trend_text, ""])
+    # Player profile + recent rounds supersede the older summaries: they carry
+    # dates, courses, holes played and the handicap the old lines lacked.
+    if player_context:
+        parts.extend([player_context, ""])
+    else:
+        # Scorecard summary
+        if round_stats_text and inventory["has_round_stats"]:
+            parts.extend([round_stats_text, ""])
+
+        # Trends
+        if trend_text and inventory["has_trends"]:
+            parts.extend([trend_text, ""])
     
     # Shot history and SG (only if shots exist)
     if inventory["has_shots"]:
@@ -1003,6 +1029,15 @@ def prepare_coach_turn(supabase, request: CoachChatRequest) -> CoachTurn:
         "",
     ) if inventory["has_trends"] else ""
 
+    # 5a) The player as the Profile screen sees them — same numbers, same code.
+    player_data = _safe("player profile", lambda: load_player_data(supabase, request.user_id), None)
+    profile = _safe(
+        "player profile", lambda: build_player_profile(request.user_id, player_data), None,
+    ) if player_data else None
+    player_context = _safe(
+        "player context", lambda: format_player_context(profile, player_data), "",
+    ) if profile else ""
+
     sg_summary = "No SG data available."
     shot_history_text = "No relevant shot history found."
 
@@ -1028,7 +1063,7 @@ def prepare_coach_turn(supabase, request: CoachChatRequest) -> CoachTurn:
     # 6) Build prompts
     return CoachTurn(
         conversation_id=conversation_id,
-        system_prompt=build_system_prompt(inventory),
+        system_prompt=build_system_prompt(inventory, coach_guidance(profile, date.today())),
         user_prompt=build_user_prompt(
             question=request.message,
             inventory=inventory,
@@ -1038,6 +1073,7 @@ def prepare_coach_turn(supabase, request: CoachChatRequest) -> CoachTurn:
             sg_summary=sg_summary,
             reflection_text=reflection_text,
             conversation_history=conversation_history,
+            player_context=player_context,
         ),
         # Confidence reflects how much data backs the answer, so we can compute
         # it here rather than asking the model to rate its own certainty.
