@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from dataclasses import dataclass
 from typing import List, Dict, Any
 import json
+import queue
 import threading
 
 from app.core.config import get_settings
@@ -921,6 +922,39 @@ def coach_chat(request: CoachChatRequest):
 _HEARTBEAT_SECONDS = 15.0
 
 
+def _with_heartbeat(iterator, interval: float):
+    """Yield from a blocking iterator, or ``None`` whenever ``interval`` passes with nothing.
+
+    Reasoning models think silently before their first token — over a minute on
+    Grok — and a quiet pipe that long gets cut by Cloudflare. Pulling the
+    iterator on a worker thread lets the caller send a keepalive meanwhile.
+    """
+    items: "queue.Queue[tuple[str, Any]]" = queue.Queue()
+
+    def pump():
+        try:
+            for item in iterator:
+                items.put(("item", item))
+        except BaseException as e:  # noqa: BLE001 — re-raised on the caller's side
+            items.put(("error", e))
+        else:
+            items.put(("done", None))
+
+    threading.Thread(target=pump, daemon=True).start()
+    while True:
+        try:
+            kind, value = items.get(timeout=interval)
+        except queue.Empty:
+            yield None
+            continue
+        if kind == "item":
+            yield value
+        elif kind == "error":
+            raise value
+        else:
+            return
+
+
 def _sse(event: str, data: Dict[str, Any]) -> str:
     """One Server-Sent Event. JSON here is a wire detail — the model never sees it."""
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
@@ -1001,9 +1035,15 @@ def coach_chat_stream(request: CoachChatRequest):
             return None
 
         try:
-            for chunk in stream_coach_response(
-                turn.system_prompt, turn.user_prompt, conversation_id=turn.conversation_id
+            for chunk in _with_heartbeat(
+                stream_coach_response(
+                    turn.system_prompt, turn.user_prompt, conversation_id=turn.conversation_id
+                ),
+                _HEARTBEAT_SECONDS,
             ):
+                if chunk is None:
+                    yield ": ping\n\n"
+                    continue
                 for event in parser.feed(chunk):
                     payload = render(event)
                     if payload:
