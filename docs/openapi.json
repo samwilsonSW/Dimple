@@ -225,6 +225,20 @@
             "title": "Score",
             "type": "integer"
           },
+          "stroke_index": {
+            "anyOf": [
+              {
+                "maximum": 18.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hole handicap (1 = hardest). Sets where handicap strokes fall when capping at net double bogey; absent, they are spread evenly.",
+            "title": "Stroke Index"
+          },
           "yardage": {
             "anyOf": [
               {
@@ -262,6 +276,34 @@
             },
             "title": "Par Values",
             "type": "array"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "maximum": 90.0,
+                "minimum": 40.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "18-hole course rating, for the score differential",
+            "title": "Rating"
+          },
+          "slope": {
+            "anyOf": [
+              {
+                "maximum": 155.0,
+                "minimum": 55.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "18-hole slope rating, for the score differential",
+            "title": "Slope"
           }
         },
         "required": [
@@ -856,6 +898,44 @@
         "tags": [
           "courses"
         ]
+      }
+    },
+    "/api/v1/handicap": {
+      "get": {
+        "description": "The player's current WHS index and the differentials behind it.",
+        "operationId": "get_handicap_api_v1_handicap_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Handicap"
       }
     },
     "/api/v1/rounds": {
